@@ -676,6 +676,63 @@ class TestResource:
         resolver = Registry().resolver()
         assert resource.pointer("/foo", resolver=resolver).contents == "baz"
 
+    @pytest.mark.parametrize(
+        "token, key",
+        [
+            ("~", "~"),
+            ("~2", "~2"),
+            ("a~b", "a~b"),
+            ("~~0", "~~"),
+            ("~0~", "~~"),
+            ("~1~2", "/~2"),
+            ("~01~2", "~1~2"),
+            ("~\uff10", "~\uff10"),
+            ("%7E2", "~2"),
+            ("%7e", "~"),
+        ],
+    )
+    def test_pointer_rejects_invalid_tilde_escapes(self, token, key):
+        """
+        Invalid escapes must fail even if the decoded key would exist.
+        """
+        resource = Resource.opaque(contents={key: 12})
+        pointer = "/" + token
+        with pytest.raises(exceptions.PointerToNowhere) as exc:
+            resource.pointer(pointer, resolver=Registry().resolver())
+        assert exc.value == exceptions.PointerToNowhere(
+            ref=pointer,
+            resource=resource,
+        )
+
+    @pytest.mark.parametrize(
+        "token, key",
+        [
+            ("~0", "~"),
+            ("~1", "/"),
+            ("~01", "~1"),
+            ("~02", "~2"),
+            ("~00", "~0"),
+            ("~10", "/0"),
+            ("~0~1", "~/"),
+            ("~1~0", "/~"),
+            ("m~0n", "m~n"),
+            ("%7E02", "~2"),
+            ("%257E2", "%7E2"),
+        ],
+    )
+    def test_pointer_valid_tilde_escapes(self, token, key):
+        """
+        Decode percent encoding and tilde escapes once, in that order.
+        """
+        resource = Resource.opaque(contents={key: 12})
+        pointer = "/" + token
+        resolver = Registry().resolver()
+        resolved = resource.pointer(pointer, resolver=resolver)
+        assert resolved.contents == 12
+        assert resolved.resolver is resolver
+        root_resolver = Registry().resolver_with_root(resource)
+        assert root_resolver.lookup("#" + pointer).contents == 12
+
     def test_pointer_to_array(self):
         resource = Resource.opaque(contents={"foo": {"bar": [3]}})
         resolver = Registry().resolver()
@@ -750,6 +807,23 @@ class TestResolver:
             resource=resource,
         )
         assert str(e.value) == "'/foo/bar' does not exist within {'foo': {}}"
+
+    @pytest.mark.parametrize("token", ["~2", "~", "%7E2", "%7e"])
+    def test_lookup_rejects_invalid_tilde_escapes(self, token):
+        """
+        A nested schema key containing a tilde needs a valid escape.
+        """
+        resource = DRAFT202012.create_resource(
+            {"$defs": {"~2": {"type": "integer"}, "~": {"type": "string"}}},
+        )
+        resolver = Registry().resolver_with_root(resource)
+        pointer = "/$defs/" + token
+        with pytest.raises(exceptions.PointerToNowhere) as exc:
+            resolver.lookup("#" + pointer)
+        assert exc.value == exceptions.PointerToNowhere(
+            ref=pointer,
+            resource=resource,
+        )
 
     def test_lookup_non_existent_pointer_to_array_index(self):
         resource = Resource.opaque([1, 2, 4, 8])

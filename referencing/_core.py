@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from enum import Enum
 from typing import Any, ClassVar, Generic, Protocol, TypeVar
 from urllib.parse import unquote, urldefrag, urljoin
+import re
 
 from attrs import evolve, field
 from rpds import HashTrieMap, HashTrieSet, List
@@ -254,15 +255,21 @@ class Resource(Generic[D]):
 
             `exceptions.PointerToNowhere`
 
-                if the pointer points to a location not present in the document
+                if the pointer contains invalid tilde escapes or points to a
+                location not present in the document
 
         """
         if not pointer:
             return Resolved(contents=self.contents, resolver=resolver)
 
+        # Validate before decoding ~0, which can introduce a literal tilde.
+        unquoted = unquote(pointer[1:])
+        if re.search(r"~(?![01])", unquoted):
+            raise exceptions.PointerToNowhere(ref=pointer, resource=self)
+
         contents = self.contents
         segments: list[int | str] = []
-        for segment in unquote(pointer[1:]).split("/"):
+        for segment in unquoted.split("/"):
             if isinstance(contents, Sequence):
                 segment = int(segment)
             else:

@@ -2,6 +2,11 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+* Reject invalid tilde escapes in JSON Pointers with ``PointerToNowhere``, even when a matching object key exists.
+
 v0.37.0
 -------
 
